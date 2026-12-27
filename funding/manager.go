@@ -61,6 +61,11 @@ var (
 	// errNoPartialSig is returned when a partial sig is not found in the
 	// expected TLV.
 	errNoPartialSig = fmt.Errorf("partial sig not found")
+
+	// errMissingPeerAlias is sent as a warning if the option-scid-alias
+	// feature was negotiated, but the peer's channel_ready has no alias.
+	errMissingPeerAlias = fmt.Errorf("channel_ready is missing the " +
+		"alias required by option-scid-alias")
 )
 
 const (
@@ -4607,12 +4612,15 @@ func (f *Manager) handleChannelReadyAlias(peer lnpeer.Peer,
 		return true
 	}
 
-	// If the AliasScid field is nil, we must fail out. We will most
-	// likely not be able to route through the peer.
+	// If the AliasScid field is nil, we must fail out and warn the peer.
+	// We will most likely not be able to route through the peer.
 	if msg.AliasScid == nil {
 		log.Debugf("Consider closing ChannelID(%v), peer does not "+
 			"implement the option-scid-alias feature properly",
 			chanID)
+
+		cid := newChanIdentifier(chanID)
+		f.sendWarning(peer, cid, errMissingPeerAlias)
 
 		return false
 	}

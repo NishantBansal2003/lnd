@@ -1218,6 +1218,8 @@ func assertFundingMsgSent(t *testing.T, msgChan chan lnwire.Message,
 		sentMsg, ok = msg.(*lnwire.ChannelReady)
 	case "Error":
 		sentMsg, ok = msg.(*lnwire.Error)
+	case "Warning":
+		sentMsg, ok = msg.(*lnwire.Warning)
 	default:
 		t.Fatalf("unknown message type: %s", msgType)
 	}
@@ -7549,6 +7551,46 @@ func TestFundingManagerRejectsZeroPeerAlias(t *testing.T) {
 		bob, channel, msg, nil,
 	))
 	require.EqualValues(t, 1, aliasMgr.peerAliasWrites.Load())
+}
+
+// TestFundingManagerWarnsMissingPeerAlias asserts that a channel_ready without
+// an alias is rejected with a warning when option-scid-alias was negotiated.
+func TestFundingManagerWarnsMissingPeerAlias(t *testing.T) {
+	t.Parallel()
+
+	alice, bob := setupFundingManagers(t)
+	t.Cleanup(func() {
+		tearDownFundingManagers(t, alice, bob)
+	})
+
+	aliasMgr, ok := alice.fundingMgr.cfg.AliasManager.(*mockAliasMgr)
+	require.True(t, ok)
+
+	channel := &chanstate.OpenChannel{
+		ChanType: chanstate.ScidAliasFeatureBit,
+		FundingOutpoint: wire.OutPoint{
+			Index: 1,
+		},
+	}
+	chanID := lnwire.NewChanIDFromOutPoint(channel.FundingOutpoint)
+	msg := lnwire.NewChannelReady(chanID, bobPubKey)
+
+	// Buffer the channel so that sending the warning doesn't block.
+	alice.msgChan = make(chan lnwire.Message, 1)
+
+	// The message must be rejected, and nothing may be stored.
+	require.False(t, alice.fundingMgr.handleChannelReadyAlias(
+		bob, channel, msg, nil,
+	))
+	require.EqualValues(t, 0, aliasMgr.peerAliasWrites.Load())
+
+	// The peer must be warned about the missing alias.
+	warning, ok := assertFundingMsgSent(
+		t, alice.msgChan, "Warning",
+	).(*lnwire.Warning)
+	require.True(t, ok)
+	require.Equal(t, chanID, warning.ChanID)
+	require.Equal(t, errMissingPeerAlias.Error(), string(warning.Data))
 }
 
 // TestFundingManagerZeroConf tests that the fundingmanager properly handles
